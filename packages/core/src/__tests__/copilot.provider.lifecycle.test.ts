@@ -42,6 +42,7 @@ describe("CopilotProvider turn lifecycle", () => {
     vi.spyOn(session, "send").mockResolvedValue("message");
     vi.spyOn(session, "abort").mockResolvedValue(undefined);
     vi.spyOn(session, "disconnect").mockResolvedValue(undefined);
+    vi.spyOn(session, "setModel").mockResolvedValue(undefined);
     vi.spyOn(sdk.CopilotClient.prototype, "createSession").mockImplementation(
       async (config) => {
         handlers.push(config!.onEvent!);
@@ -84,6 +85,97 @@ describe("CopilotProvider turn lifecycle", () => {
       false,
     );
   }
+
+  describe.each(["create", "resume"] as const)(
+    "%s model options",
+    (operation) => {
+      it.each([
+        { model: "auto", configuredModel: undefined },
+        { model: undefined, configuredModel: "auto" },
+        { model: "auto", configuredModel: "gpt-5" },
+        { model: undefined, configuredModel: undefined },
+      ])(
+        "omits reasoning options for model=$model and configuredModel=$configuredModel",
+        async ({ model, configuredModel }) => {
+          await provider.initialize({ model: configuredModel });
+          const turn = startTurn({
+            model,
+            thinkingEffort: "high",
+            ...(operation === "resume" ? { sessionId: session.sessionId } : {}),
+          });
+          await vi.waitFor(() => expect(session.send).toHaveBeenCalledOnce());
+
+          const config =
+            operation === "create"
+              ? vi.mocked(sdk.CopilotClient.prototype.createSession).mock
+                  .calls[0][0]
+              : vi.mocked(sdk.CopilotClient.prototype.resumeSession).mock
+                  .calls[0][1];
+          expect(config).not.toHaveProperty("reasoningEffort");
+          expect(session.setModel).not.toHaveBeenCalled();
+          handlers[0](idle);
+          await expectFinished(turn);
+        },
+      );
+
+      it.each([
+        {
+          model: "gpt-5",
+          configuredModel: undefined,
+          effort: "high",
+          expected: "high",
+        },
+        {
+          model: undefined,
+          configuredModel: "gpt-5",
+          effort: "max",
+          expected: "xhigh",
+        },
+        {
+          model: "gpt-5",
+          configuredModel: "auto",
+          effort: "low",
+          expected: "low",
+        },
+        {
+          model: "gpt-5",
+          configuredModel: undefined,
+          effort: undefined,
+          expected: undefined,
+        },
+      ] as const)(
+        "preserves explicit model options for model=$model, configuredModel=$configuredModel, effort=$effort",
+        async ({ model, configuredModel, effort, expected }) => {
+          await provider.initialize({ model: configuredModel });
+          const turn = startTurn({
+            model,
+            thinkingEffort: effort,
+            ...(operation === "resume" ? { sessionId: session.sessionId } : {}),
+          });
+          await vi.waitFor(() => expect(session.send).toHaveBeenCalledOnce());
+
+          const config =
+            operation === "create"
+              ? vi.mocked(sdk.CopilotClient.prototype.createSession).mock
+                  .calls[0][0]
+              : vi.mocked(sdk.CopilotClient.prototype.resumeSession).mock
+                  .calls[0][1];
+          expect(config).toMatchObject({ model: "gpt-5" });
+          if (expected) {
+            expect(config).toHaveProperty("reasoningEffort", expected);
+          } else {
+            expect(config).not.toHaveProperty("reasoningEffort");
+          }
+          expect(session.setModel).toHaveBeenCalledWith("gpt-5", {
+            ...(expected ? { reasoningEffort: expected } : {}),
+            reasoningSummary: "detailed",
+          });
+          handlers[0](idle);
+          await expectFinished(turn);
+        },
+      );
+    },
+  );
 
   it("ends on a session error without waiting for idle and can resume immediately", async () => {
     const first = startTurn();

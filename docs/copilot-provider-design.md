@@ -499,6 +499,7 @@ Stratos renders file diffs by inspecting `tool_use` input for `Edit`/`MultiEdit`
 
 Copilot's reasoning surface maps cleanly:
 
+- Session creation and resume omit `reasoningEffort` when the effective model is `auto` or unspecified, even if the thread retains a saved effort. The provider also skips the reasoning-summary `setModel` call in those cases; reasoning overrides require an explicit model.
 - `reasoningEffort: "minimal" | "low" | "medium" | "high"` ↔ Stratos's `thinkingEffort: "low" | "medium" | "high" | "max"`. Provider translates: `low→low`, `medium→medium`, `high→high`, `max→high` (Copilot tops at "high"). Need to surface `minimal` as a Stratos-level option or hide it; v1 hides — Stratos has no `minimal`.
 - `assistant.reasoning_delta` streams the thinking text.
 - `assistant.reasoning` (final) carries the consolidated block.

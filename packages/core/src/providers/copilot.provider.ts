@@ -1536,15 +1536,18 @@ export class CopilotProvider implements AgentProvider {
     };
 
     // ── Session config / resume ──
-    const reasoningEffort = stratosEffortToCopilot(params.thinkingEffort);
+    const model = params.model ?? this.config.model;
+    const isExplicitModel = !!model && model !== "auto";
+    // Saved effort can outlive a model switch; auto rejects reasoning options.
+    const reasoningEffort = isExplicitModel
+      ? stratosEffortToCopilot(params.thinkingEffort)
+      : undefined;
     const mcpServers = translateMcpServers(this.config.mcpServers);
     const customAgents = translateCustomAgents(this.config.agents);
 
     const sessionConfigBase = {
       clientName: "stratos",
-      ...((params.model ?? this.config.model)
-        ? { model: (params.model ?? this.config.model)! }
-        : {}),
+      ...(model ? { model } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
       streaming: true,
       workingDirectory: cwd,
@@ -1593,8 +1596,7 @@ export class CopilotProvider implements AgentProvider {
     // `reasoningSummary` field; the SDK's TypeScript types don't expose
     // it yet, so cast. Best-effort — models without reasoning summary
     // support reject the call, which we ignore.
-    const modelForReasoning = params.model ?? this.config.model;
-    if (modelForReasoning) {
+    if (isExplicitModel) {
       try {
         await (
           session as unknown as {
@@ -1603,7 +1605,7 @@ export class CopilotProvider implements AgentProvider {
               opts: Record<string, unknown>,
             ) => Promise<void>;
           }
-        ).setModel(modelForReasoning, {
+        ).setModel(model, {
           ...(reasoningEffort ? { reasoningEffort } : {}),
           reasoningSummary: "detailed",
         });
