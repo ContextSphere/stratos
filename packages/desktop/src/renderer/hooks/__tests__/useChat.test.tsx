@@ -142,6 +142,29 @@ describe("useChat — initial state", () => {
 });
 
 describe("useChat — API calls on mount", () => {
+  it("refreshes persisted session metadata when the provider initializes", async () => {
+    const onThreadUpdated = vi.fn();
+    const { unmount } = renderHook(() =>
+      useChat("thread-1", { onThreadUpdated }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const onStreamMessage = mockApi.onStreamMessage.mock.calls[0][0];
+    await act(async () => {
+      onStreamMessage(
+        { type: "user_message", content: "Hello", _streamId: "s1" },
+        "thread-1",
+      );
+      onStreamMessage(
+        { type: "session_init", sessionId: "native-session", _streamId: "s1" },
+        "thread-1",
+      );
+    });
+    expect(onThreadUpdated).toHaveBeenCalledOnce();
+    unmount();
+  });
+
   it("calls getSlashCommands on mount", () => {
     renderUseChat(null);
     expect(mockApi.getSlashCommands).toHaveBeenCalledTimes(1);

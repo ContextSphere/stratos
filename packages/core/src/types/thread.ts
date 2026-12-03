@@ -86,6 +86,8 @@ export interface Thread {
   mode?: AgentMode;
   additionalCwds?: string[];
   sessionId?: string;
+  /** Stratos thread whose conversation was forked to create this thread. */
+  forkedFromThreadId?: string;
   isGitRepo?: boolean;
   worktreeMode?: "local" | "worktree";
   worktree?: ThreadWorktree;

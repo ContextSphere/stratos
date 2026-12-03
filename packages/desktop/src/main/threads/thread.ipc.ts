@@ -15,6 +15,7 @@ import {
   readTraceEntries,
   clearTraceFile,
   isSdkSessionMissing,
+  createProvider,
 } from "@stratosapp/core";
 import type {
   StoredMessage,
@@ -75,6 +76,94 @@ export function registerThreadIpc(storage = new FileStorageAdapter()): void {
   // pile up duplicate `git worktree remove` calls when THREADS_LIST is
   // called repeatedly before the deferred cleanup lands.
   const worktreeCleanupPending = new Set<string>();
+  const forksPending = new Set<string>();
+
+  ipcMain.handle(
+    IPC_CHANNELS.THREADS_FORK,
+    async (_event, threadId: string) => {
+      const source = storage.getThread(threadId);
+      if (!source) throw new Error("Session not found.");
+      if (source.isManagerThread)
+        throw new Error("The Manager session cannot be forked.");
+      if (source.provider !== "copilot") {
+        throw new Error(
+          "Session forking is currently supported only for GitHub Copilot.",
+        );
+      }
+      if (!source.sessionId)
+        throw new Error("Send a message before forking this session.");
+      if (source.worktree) {
+        throw new Error("Forking worktree sessions is not supported yet.");
+      }
+      if (
+        getRunningIdsFn?.().includes(threadId) ||
+        forksPending.has(threadId)
+      ) {
+        throw new Error(
+          "Wait for the current operation to finish before forking.",
+        );
+      }
+
+      forksPending.add(threadId);
+      const provider = createProvider(source.provider);
+      let forkId: string | undefined;
+      let previousActiveId: string | null = null;
+      try {
+        if (!provider.forkSession)
+          throw new Error("This provider cannot fork sessions.");
+        const messages = await storage.loadMessages(threadId);
+        await provider.initialize({ cwd: source.cwd });
+        const sessionId = await provider.forkSession(source.sessionId);
+        // Do not publish a mismatched transcript if the source changed during the RPC.
+        const current = storage.getThread(threadId);
+        if (
+          !current ||
+          current.updatedAt !== source.updatedAt ||
+          current.sessionId !== source.sessionId ||
+          getRunningIdsFn?.().includes(threadId)
+        ) {
+          throw new Error(
+            "The source session changed while forking. Please try again.",
+          );
+        }
+        previousActiveId = storage.getActiveThreadId();
+        const fork = storage.createThread(
+          `${source.title} (fork)`,
+          source.model,
+          source.cwd,
+          source.provider,
+        );
+        forkId = fork.id;
+        const updated = storage.updateThread(fork.id, {
+          sessionId,
+          forkedFromThreadId: source.id,
+          thinkingEffort: source.thinkingEffort,
+          mode: source.mode,
+          additionalCwds: source.additionalCwds,
+          isGitRepo: source.isGitRepo,
+          worktreeMode: "local",
+          agentId: source.agentId,
+          sessionTools: source.sessionTools,
+        });
+        if (!updated) throw new Error("Could not save the forked session.");
+        storage.saveMessages(fork.id, messages);
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed())
+            win.webContents.send(IPC_CHANNELS.THREADS_CHANGED);
+        }
+        return updated;
+      } catch (error) {
+        if (forkId) {
+          storage.deleteThread(forkId);
+          storage.setActiveThreadId(previousActiveId);
+        }
+        throw error;
+      } finally {
+        forksPending.delete(threadId);
+        await provider.dispose();
+      }
+    },
+  );
 
   async function reapStaleClaudeCodeThreads(
     threads: Array<ReturnType<typeof storage.listThreads>[number]>,
@@ -546,6 +635,7 @@ export function unregisterThreadIpc(): void {
   ipcMain.removeHandler(IPC_CHANNELS.THREADS_GET_ACTIVE);
   ipcMain.removeHandler(IPC_CHANNELS.THREADS_SET_ACTIVE);
   ipcMain.removeHandler(IPC_CHANNELS.THREADS_CREATE);
+  ipcMain.removeHandler(IPC_CHANNELS.THREADS_FORK);
   ipcMain.removeHandler(IPC_CHANNELS.THREADS_GET);
   ipcMain.removeHandler(IPC_CHANNELS.THREADS_UPDATE);
   ipcMain.removeHandler(IPC_CHANNELS.THREADS_DELETE);

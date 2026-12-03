@@ -9,6 +9,7 @@ import type {
   PendingMessage,
   PendingDelivery,
   EnqueueResult,
+  Thread,
 } from "@stratosapp/core";
 
 export type ElectronAPI = typeof api;
@@ -388,6 +389,8 @@ const api = {
     ),
   threadsGet: (threadId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.THREADS_GET, threadId),
+  threadsFork: (threadId: string): Promise<Thread> =>
+    ipcRenderer.invoke(IPC_CHANNELS.THREADS_FORK, threadId),
   threadsUpdate: (
     threadId: string,
     updates: {

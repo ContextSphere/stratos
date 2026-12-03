@@ -43,7 +43,15 @@ vi.mock("electron", () => ({
 }));
 
 const isSdkSessionMissingMock = vi.fn().mockResolvedValue(false);
+const forkSessionMock = vi.fn();
+const initializeProviderMock = vi.fn();
+const disposeProviderMock = vi.fn();
 vi.mock("@stratosapp/core", () => ({
+  createProvider: vi.fn(() => ({
+    forkSession: forkSessionMock,
+    initialize: initializeProviderMock,
+    dispose: disposeProviderMock,
+  })),
   FileStorageAdapter: vi.fn(function MockFileStorageAdapter() {
     return mockStorage;
   }),
@@ -58,6 +66,7 @@ describe("thread IPC session reset behavior", () => {
   let setThreadSessionClearer: typeof import("../threads/thread.ipc").setThreadSessionClearer;
   let IPC_CHANNELS: typeof import("../../common/ipc-channels").IPC_CHANNELS;
   let clearSession: (threadId: string) => void;
+  let setRunningThreadsGetter: typeof import("../threads/thread.ipc").setRunningThreadsGetter;
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -68,11 +77,157 @@ describe("thread IPC session reset behavior", () => {
     const ipcChannels = await import("../../common/ipc-channels");
     registerThreadIpc = threadIpc.registerThreadIpc;
     setThreadSessionClearer = threadIpc.setThreadSessionClearer;
+    setRunningThreadsGetter = threadIpc.setRunningThreadsGetter;
+    setRunningThreadsGetter(() => []);
     IPC_CHANNELS = ipcChannels.IPC_CHANNELS;
 
     clearSession = vi.fn<(threadId: string) => void>();
     setThreadSessionClearer(clearSession);
     registerThreadIpc();
+  });
+
+  describe("THREADS_FORK", () => {
+    const source = {
+      id: "original",
+      title: "Conversation",
+      provider: "copilot",
+      sessionId: "backend-original",
+      model: "gpt-5",
+      cwd: "/project",
+      mode: "plan",
+      thinkingEffort: "high",
+      additionalCwds: ["/other"],
+      agentId: "agent-1",
+      createdAt: 1,
+      updatedAt: 2,
+      scheduledPromptId: "schedule-1",
+      spawnedBy: "manager",
+      lastRunId: "run-1",
+    };
+    beforeEach(() => {
+      mockStorage.getThread.mockReturnValue(source);
+      mockStorage.getActiveThreadId.mockReturnValue("original");
+      mockStorage.createThread.mockReturnValue({ id: "fork" });
+      mockStorage.updateThread.mockImplementation((id, updates) => ({
+        id,
+        ...updates,
+      }));
+      mockStorage.loadMessages.mockResolvedValue([
+        { id: "message", role: "user", content: "Remember this", timestamp: 1 },
+      ]);
+      forkSessionMock.mockReset().mockResolvedValue("backend-fork");
+    });
+
+    it("persists an independent session and transcript without copying lifecycle metadata", async () => {
+      const result = await handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.(
+        {},
+        "original",
+      );
+      expect(forkSessionMock).toHaveBeenCalledWith("backend-original");
+      expect(initializeProviderMock).toHaveBeenCalledWith({ cwd: "/project" });
+      expect(mockStorage.createThread).toHaveBeenCalledWith(
+        "Conversation (fork)",
+        "gpt-5",
+        "/project",
+        "copilot",
+      );
+      expect(result).toMatchObject({
+        id: "fork",
+        sessionId: "backend-fork",
+        forkedFromThreadId: "original",
+        mode: "plan",
+        agentId: "agent-1",
+        additionalCwds: ["/other"],
+      });
+      expect(result).not.toHaveProperty("scheduledPromptId");
+      expect(result).not.toHaveProperty("spawnedBy");
+      expect(result).not.toHaveProperty("lastRunId");
+      expect(mockStorage.saveMessages).toHaveBeenCalledWith("fork", [
+        { id: "message", role: "user", content: "Remember this", timestamp: 1 },
+      ]);
+      expect(mockStorage.updateThread).not.toHaveBeenCalledWith(
+        "original",
+        expect.anything(),
+      );
+      expect(disposeProviderMock).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      [null, "Session not found"],
+      [{ ...source, provider: "opencode" }, "only for GitHub Copilot"],
+      [{ ...source, provider: "codex" }, "only for GitHub Copilot"],
+      [{ ...source, provider: "claude-code" }, "only for GitHub Copilot"],
+      [{ ...source, provider: undefined }, "only for GitHub Copilot"],
+      [{ ...source, sessionId: undefined }, "Send a message"],
+      [{ ...source, isManagerThread: true }, "Manager session"],
+      [{ ...source, worktree: { path: "/worktree" } }, "worktree sessions"],
+    ])("rejects unsupported source %j", async (thread, message) => {
+      mockStorage.getThread.mockReturnValue(thread);
+      await expect(
+        handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.({}, "original"),
+      ).rejects.toThrow(message);
+      expect(forkSessionMock).not.toHaveBeenCalled();
+    });
+
+    it("rejects running sessions", async () => {
+      setRunningThreadsGetter(() => ["original"]);
+      await expect(
+        handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.({}, "original"),
+      ).rejects.toThrow("current operation");
+      expect(forkSessionMock).not.toHaveBeenCalled();
+    });
+
+    it("does not create a thread when the backend fork fails", async () => {
+      forkSessionMock.mockRejectedValueOnce(new Error("RPC unavailable"));
+      await expect(
+        handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.({}, "original"),
+      ).rejects.toThrow("RPC unavailable");
+      expect(mockStorage.createThread).not.toHaveBeenCalled();
+      expect(disposeProviderMock).toHaveBeenCalledOnce();
+    });
+
+    it("rejects concurrent forks of the same source", async () => {
+      let finish!: (id: string) => void;
+      forkSessionMock.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const first = handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.(
+        {},
+        "original",
+      );
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      await expect(
+        handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.({}, "original"),
+      ).rejects.toThrow("current operation");
+      finish("backend-fork");
+      await first;
+      expect(mockStorage.createThread).toHaveBeenCalledOnce();
+    });
+
+    it("does not publish a fork if the source changes during the native RPC", async () => {
+      forkSessionMock.mockImplementationOnce(async () => {
+        mockStorage.getThread.mockReturnValue({ ...source, updatedAt: 3 });
+        return "backend-fork";
+      });
+      await expect(
+        handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.({}, "original"),
+      ).rejects.toThrow("source session changed");
+      expect(mockStorage.createThread).not.toHaveBeenCalled();
+    });
+
+    it("rolls back the new thread and active selection on persistence failure", async () => {
+      mockStorage.saveMessages.mockImplementationOnce(() => {
+        throw new Error("disk full");
+      });
+      await expect(
+        handleMocks.get(IPC_CHANNELS.THREADS_FORK)?.({}, "original"),
+      ).rejects.toThrow("disk full");
+      expect(mockStorage.deleteThread).toHaveBeenCalledWith("fork");
+      expect(mockStorage.setActiveThreadId).toHaveBeenCalledWith("original");
+    });
   });
 
   it("preserves the backend session for mode-only updates", async () => {

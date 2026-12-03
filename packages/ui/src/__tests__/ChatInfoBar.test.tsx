@@ -1,8 +1,75 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { ChatInfoBar } from "../components/ChatInfoBar";
 
 describe("ChatInfoBar", () => {
+  const sessionStats = {
+    totalCost: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    contextWindow: null,
+  };
+  it("only exposes forking when a callback is provided", () => {
+    render(<ChatInfoBar sessionStats={sessionStats} />);
+    expect(
+      screen.queryByRole("button", { name: "Fork conversation" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("forks on click and disables the action while busy", () => {
+    const onForkSession = vi.fn();
+    const { rerender } = render(
+      <ChatInfoBar sessionStats={sessionStats} onForkSession={onForkSession} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Fork conversation" }));
+    expect(onForkSession).toHaveBeenCalledOnce();
+    rerender(
+      <ChatInfoBar
+        sessionStats={sessionStats}
+        onForkSession={onForkSession}
+        forkDisabledReason="Wait for the current turn"
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Fork conversation" }),
+    ).toBeDisabled();
+    expect(screen.getByTitle("Wait for the current turn")).toBeInTheDocument();
+    rerender(
+      <ChatInfoBar
+        sessionStats={sessionStats}
+        onForkSession={onForkSession}
+        isForkingSession
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Fork conversation" }),
+    ).toBeDisabled();
+    expect(screen.getByText("Forking...")).toBeInTheDocument();
+  });
+
+  it("opens the original conversation and handles a deleted parent", () => {
+    const onOpen = vi.fn();
+    const { rerender } = render(
+      <ChatInfoBar
+        sessionStats={sessionStats}
+        forkedFrom={{ title: "Original", onOpen }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Forked from Original" }),
+    );
+    expect(onOpen).toHaveBeenCalledOnce();
+    rerender(
+      <ChatInfoBar
+        sessionStats={sessionStats}
+        forkedFrom={{ title: "Original" }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Forked from Original" }),
+    ).toBeDisabled();
+  });
+
   afterEach(() => {
     cleanup();
   });

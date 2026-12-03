@@ -12,6 +12,7 @@ import {
 import { MessageBubble } from "./MessageBubble";
 import { TypingIndicator } from "../shared/StatusIndicator";
 import { TurnRail } from "../shared/TurnRail";
+import { ForkConversationButton } from "../shared/ForkConversationButton";
 import type { ChatMessage, TodoData } from "../../types";
 import type { ProviderType } from "../../utils/modes";
 import type { NavAnchor } from "../../types/nav";
@@ -46,6 +47,8 @@ export interface Props {
    * at the bottom of the transcript after streaming finishes. */
   completionStatus?: "completed" | "error" | "interrupted";
   completionError?: string;
+  onForkSession?: () => void;
+  isForkingSession?: boolean;
 }
 
 /** Pixel threshold: user is considered "at the bottom" if within this distance */
@@ -78,6 +81,8 @@ export const ChatView = forwardRef<ChatViewHandle, Props>(function ChatView(
     emptyState,
     completionStatus,
     completionError,
+    onForkSession,
+    isForkingSession,
   }: Props,
   ref,
 ) {
@@ -356,19 +361,33 @@ export const ChatView = forwardRef<ChatViewHandle, Props>(function ChatView(
       >
         <div className="space-y-4">
           {visibleMessages.map((msg) => (
-            <MessageBubble
-              key={msg.id}
-              provider={provider}
-              message={msg}
-              onLinkClick={onLinkClick}
-              onSendMessage={onSendMessage}
-              onQuestionAnswer={onQuestionAnswer}
-              onPlanReviewDecision={onPlanReviewDecision}
-              onViewPlan={onViewPlan}
-              onUpdateTaskExpanded={onUpdateTaskExpanded}
-              onViewFile={onViewFile}
-              isStreaming={isStreaming && msg.id === lastMessageId}
-            />
+            <div key={msg.id} className="group/message">
+              <MessageBubble
+                provider={provider}
+                message={msg}
+                onLinkClick={onLinkClick}
+                onSendMessage={onSendMessage}
+                onQuestionAnswer={onQuestionAnswer}
+                onPlanReviewDecision={onPlanReviewDecision}
+                onViewPlan={onViewPlan}
+                onUpdateTaskExpanded={onUpdateTaskExpanded}
+                onViewFile={onViewFile}
+                isStreaming={isStreaming && msg.id === lastMessageId}
+              />
+              {onForkSession &&
+                !isStreaming &&
+                msg.id === lastMessageId &&
+                msg.role === "assistant" &&
+                !!msg.content && (
+                  <div className="mt-1">
+                    <ForkConversationButton
+                      onFork={onForkSession}
+                      isForking={isForkingSession}
+                      fromReply
+                    />
+                  </div>
+                )}
+            </div>
           ))}
           {isStreaming && (
             <div className="flex items-center py-2">

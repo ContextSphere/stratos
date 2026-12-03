@@ -6,6 +6,7 @@ import { basename } from "../utils/path";
 import { ToolsBadge } from "./ToolsBadge";
 import WorktreeToggle from "./WorktreeToggle";
 import { TaskPanel } from "./TaskPanel";
+import { ForkConversationButton } from "./shared/ForkConversationButton";
 
 export interface SessionStats {
   totalCost: number;
@@ -34,6 +35,10 @@ interface ChatInfoBarProps {
   onReconnectMcpServer?: (serverName: string) => void;
   sessionChanges?: SessionChanges;
   onOpenSessionChanges?: () => void;
+  onForkSession?: () => void;
+  forkDisabledReason?: string;
+  isForkingSession?: boolean;
+  forkedFrom?: { title: string; onOpen?: () => void };
 }
 
 export function ChatInfoBar({
@@ -55,6 +60,10 @@ export function ChatInfoBar({
   onReconnectMcpServer,
   sessionChanges,
   onOpenSessionChanges,
+  onForkSession,
+  forkDisabledReason,
+  isForkingSession,
+  forkedFrom,
 }: ChatInfoBarProps): React.ReactElement {
   const hasToolsBadge =
     (sessionTools?.length ?? 0) > 0 || (mcpServers?.length ?? 0) > 0;
@@ -88,10 +97,33 @@ export function ChatInfoBar({
               onWorktreeModeChange={onWorktreeModeChange}
             />
           )}
+          {forkedFrom && (
+            <button
+              type="button"
+              onClick={forkedFrom.onOpen}
+              disabled={!forkedFrom.onOpen}
+              title={
+                forkedFrom.onOpen
+                  ? `Open original conversation: ${forkedFrom.title}`
+                  : "The original conversation is no longer available."
+              }
+              className="no-drag inline-flex min-w-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/50 disabled:cursor-default"
+            >
+              <span className="whitespace-nowrap">Forked from</span>
+              <span className="max-w-[200px] truncate">{forkedFrom.title}</span>
+            </button>
+          )}
         </div>
 
         {/* Right: tools, tasks, file explorer */}
         <div className="flex items-center gap-1.5 flex-shrink-0">
+          {onForkSession && (
+            <ForkConversationButton
+              onFork={onForkSession}
+              disabledReason={forkDisabledReason}
+              isForking={isForkingSession}
+            />
+          )}
           {hasToolsBadge && (
             <ToolsBadge
               toolCount={

@@ -894,6 +894,45 @@ function AppInner(): React.ReactElement {
     [refreshThreads],
   );
 
+  const [isForkingSession, setIsForkingSession] = useState(false);
+  const handleForkSession = useCallback(async () => {
+    if (!activeThreadId || isForkingSession) return;
+    setIsForkingSession(true);
+    try {
+      const fork = await window.api.threadsFork(activeThreadId);
+      await handleThreadClick(fork.id);
+      await refreshThreads();
+      focusComposerAfterMount();
+    } catch (error) {
+      report({
+        title: "Could not fork session",
+        message: error instanceof Error ? error.message : String(error),
+        context: { threadId: activeThreadId },
+      });
+    } finally {
+      setIsForkingSession(false);
+    }
+  }, [
+    activeThreadId,
+    isForkingSession,
+    refreshThreads,
+    handleThreadClick,
+    focusComposerAfterMount,
+    report,
+  ]);
+  const canForkSession =
+    activeThread?.provider === "copilot" && !isManagerActive;
+  const forkDisabledReason = isStreaming
+    ? "Wait for the current turn to finish before forking."
+    : activeThread?.worktree
+      ? "Forking worktree sessions is not supported yet."
+      : messages.length === 0 || !activeThread?.sessionId
+        ? "Send a message before forking this session."
+        : undefined;
+  const forkParent = threads.find(
+    (thread) => thread.id === activeThread?.forkedFromThreadId,
+  );
+
   const handleSend = useCallback(
     async (
       prompt: string,
@@ -1790,6 +1829,25 @@ function AppInner(): React.ReactElement {
 
                         {/* Chat info bar */}
                         <ChatInfoBar
+                          onForkSession={
+                            canForkSession ? handleForkSession : undefined
+                          }
+                          isForkingSession={isForkingSession}
+                          forkDisabledReason={forkDisabledReason}
+                          forkedFrom={
+                            activeThread?.forkedFromThreadId
+                              ? {
+                                  title:
+                                    forkParent?.title ??
+                                    "Original conversation",
+                                  onOpen: forkParent
+                                    ? () => {
+                                        void handleThreadClick(forkParent.id);
+                                      }
+                                    : undefined,
+                                }
+                              : undefined
+                          }
                           primaryCwd={activeThread?.cwd}
                           sessionStats={sessionStats}
                           homeDir={homeDir}
@@ -1848,6 +1906,12 @@ function AppInner(): React.ReactElement {
 
                         {/* Chat messages */}
                         <ChatView
+                          onForkSession={
+                            canForkSession && !forkDisabledReason
+                              ? handleForkSession
+                              : undefined
+                          }
+                          isForkingSession={isForkingSession}
                           key={activeThreadId ?? "new"}
                           ref={chatViewRef}
                           provider={activeProvider}

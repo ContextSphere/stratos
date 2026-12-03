@@ -1307,6 +1307,24 @@ export class CopilotProvider implements AgentProvider {
     return typeof sessionId === "string" && sessionId.length > 0;
   }
 
+  async forkSession(sessionId: string): Promise<string> {
+    if (!sessionId.trim()) throw new Error("A session ID is required to fork.");
+    if (this.activeEventQueue && !this.activeEventQueue.isClosed) {
+      throw new Error("Wait for the current turn to finish before forking.");
+    }
+    const client = await this.getClient(
+      this.config.cwd ?? process.env.HOME ?? process.cwd(),
+    );
+    await client.start();
+    // Fork operates on persisted history, so flush any buffered events first.
+    await client.rpc.sessions.save({ sessionId });
+    const fork = await client.rpc.sessions.fork({ sessionId });
+    if (!fork.sessionId || fork.sessionId === sessionId) {
+      throw new Error("Copilot did not return an independent forked session.");
+    }
+    return fork.sessionId;
+  }
+
   async getAvailableModels(): Promise<ModelInfo[]> {
     if (this.modelInfoCache) return this.modelInfoCache;
     const cwd = this.config.cwd ?? process.env.HOME ?? process.cwd();

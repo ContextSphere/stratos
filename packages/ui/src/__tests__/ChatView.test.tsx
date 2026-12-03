@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import {
   render,
   screen,
   cleanup,
   act,
   fireEvent,
+  within,
 } from "@testing-library/react";
 import { ChatView } from "../components/ChatView";
 import { DesignProvider } from "../context/DesignContext";
@@ -64,6 +65,77 @@ describe("ChatView empty state", () => {
     expect(screen.queryByText("Manager")).not.toBeInTheDocument();
     expect(screen.queryByText("Stratos")).not.toBeInTheDocument();
   });
+
+  it.each(["classic", "refined"] as const)(
+    "offers a fork only at the latest completed reply in %s",
+    (variant) => {
+      const onForkSession = vi.fn();
+      const messages: ChatMessage[] = [
+        { id: "m1", role: "user", content: "First", timestamp: 1 },
+        { id: "m2", role: "assistant", content: "Earlier reply", timestamp: 2 },
+        { id: "m3", role: "user", content: "Second", timestamp: 3 },
+        { id: "m4", role: "assistant", content: "Latest reply", timestamp: 4 },
+      ];
+      const { container, rerender } = render(
+        <DesignProvider variant={variant}>
+          <ChatView
+            messages={messages}
+            isStreaming={false}
+            onForkSession={onForkSession}
+          />
+        </DesignProvider>,
+      );
+      const button = screen.getByRole("button", {
+        name: "Fork conversation from latest reply",
+      });
+      expect(button.parentElement?.parentElement).toHaveTextContent(
+        "Latest reply",
+      );
+      expect(
+        within(container.querySelector('[data-message-id="m2"]')!).queryByRole(
+          "button",
+          { name: /Fork/ },
+        ),
+      ).not.toBeInTheDocument();
+      fireEvent.click(button);
+      expect(onForkSession).toHaveBeenCalledOnce();
+      rerender(
+        <DesignProvider variant={variant}>
+          <ChatView
+            messages={messages}
+            isStreaming={false}
+            onForkSession={onForkSession}
+            isForkingSession
+          />
+        </DesignProvider>,
+      );
+      expect(
+        screen.getByRole("button", {
+          name: "Fork conversation from latest reply",
+        }),
+      ).toBeDisabled();
+      rerender(
+        <DesignProvider variant={variant}>
+          <ChatView
+            messages={messages}
+            isStreaming
+            onForkSession={onForkSession}
+          />
+        </DesignProvider>,
+      );
+      expect(
+        screen.queryByRole("button", { name: /Fork conversation/ }),
+      ).not.toBeInTheDocument();
+      rerender(
+        <DesignProvider variant={variant}>
+          <ChatView messages={messages} isStreaming={false} />
+        </DesignProvider>,
+      );
+      expect(
+        screen.queryByRole("button", { name: /Fork conversation/ }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it.each(["classic", "refined"] as const)(
     "reserves a right gutter only when the %s transcript has multiple user turns",

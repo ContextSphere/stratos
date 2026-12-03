@@ -6,6 +6,48 @@
 
 ---
 
+## Implemented: conversation forking (Copilot only)
+
+Copilot SDK `1.0.0-beta.9` exposes native forking through the experimental
+`client.rpc.sessions.fork({ sessionId })` API. Stratos flushes the source with
+`sessions.save` first, then creates a new thread with the returned backend session
+ID and a copy of the displayed transcript and conversation settings. This is a
+native context-preserving fork, not a transcript summary or a new prompt.
+
+Use **Fork** in the conversation toolbar, or hover/focus the latest completed
+assistant reply and choose **Fork conversation**. The new conversation opens
+immediately, is named `<original title> (fork)`, and has a **Forked from** link
+back to its original. The original conversation and its draft stay intact.
+Both conversations share the same working directory: forking conversation
+history does not isolate files.
+
+This first phase forks **the latest conversation state only**. Earlier replies
+deliberately have no fork action; historical message selection is not implemented.
+Running, empty, Manager, and managed-worktree sessions cannot be forked. Codex
+and Claude Code forking are not enabled in this phase.
+
+The interaction is informed by Codex desktop's message-hover fork control
+([openai/codex#20643](https://github.com/openai/codex/issues/20643)) and the
+non-destructive branching expectation discussed in
+[openai/codex#13087](https://github.com/openai/codex/issues/13087). These are
+user-reported UX references, not a guarantee of current Codex app behavior.
+
+To run an isolated development target from a feature worktree (storage isolation
+is explicit, separate from Electron's worktree-specific user data):
+
+```bash
+STRATOS_WORKTREE=1 \
+STRATOS_DATA_DIR="$HOME/.stratos/copilot-fork-dev/data" \
+STRATOS_AGENTS_DIR="$HOME/.stratos/copilot-fork-dev/agents" \
+STRATOS_SETTINGS_DIR="$HOME/.stratos/copilot-fork-dev/settings" \
+pnpm --filter @stratosapp/desktop dev:debug
+```
+
+The CDP port is printed on startup. Override it with `CDP_PORT` if needed to
+connect an existing Chrome DevTools MCP configuration.
+
+---
+
 ## 0. TL;DR
 
 Stratos currently ships three agent providers (`claude-code`, `codex`, `opencode`) behind a single `AgentProvider` interface that yields a normalized `AgentMessage` async stream. GitHub now publishes `@github/copilot-sdk` — an event-based SDK that talks JSON-RPC to a Copilot CLI runtime and surfaces ~89 fine-grained session events covering streaming text, reasoning, tool calls, sub-agents, plan changes, hooks, MCP, and lifecycle.

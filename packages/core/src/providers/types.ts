@@ -56,6 +56,9 @@ export interface AgentProvider {
   /** Check if a previous session can be resumed */
   canResume(sessionId: string): boolean;
 
+  /** Fork persisted conversation history into an independent backend session. */
+  forkSession?(sessionId: string): Promise<string>;
+
   /** Get list of available models from the provider */
   getAvailableModels(): Promise<ModelInfo[]>;
 

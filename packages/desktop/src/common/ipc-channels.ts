@@ -25,6 +25,7 @@ export const IPC_CHANNELS = {
   THREADS_GET_ACTIVE: "chat:threads:get-active",
   THREADS_SET_ACTIVE: "chat:threads:set-active",
   THREADS_CREATE: "chat:threads:create",
+  THREADS_FORK: "chat:threads:fork",
   THREADS_GET: "chat:threads:get",
   THREADS_UPDATE: "chat:threads:update",
   THREADS_DELETE: "chat:threads:delete",

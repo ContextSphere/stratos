@@ -1299,6 +1299,7 @@ export function useChat(
         }
 
         case "session_init":
+          onThreadUpdated?.();
           if (msg.slashCommands) {
             setSlashCommands(msg.slashCommands);
           }
